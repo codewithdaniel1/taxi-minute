@@ -141,20 +141,23 @@ function showPin(kind, lon, lat) {
 function setPoint(kind, lon, lat, label, focusMap = true) {
   const field = fields[kind];
   closeSuggestions(kind);
-  showPin(kind, lon, lat);
   const zoneId = state.boundaries && zoneForPoint(lon, lat, state.boundaries);
   if (!zoneId || !state.zones.has(zoneId)) {
-    state.selections[kind] = null;
-    field.select.value = '';
-    field.input.value = label;
-    field.match.textContent = 'Outside supported taxi zones. Move the pin or choose a zone below.';
-    field.match.className = 'field-match is-error';
-    status.textContent = 'Choose a location inside a supported taxi zone.';
-    refreshHighlight(kind);
-    refreshLine();
-    updateReady();
+    const message = 'Choose a location inside an unshaded taxi zone.';
+    if (focusMap) {
+      clearLocation(kind, true);
+      field.input.value = label;
+      field.match.textContent = message;
+      field.match.className = 'field-match is-error';
+    } else {
+      const previous = state.selections[kind]?.point;
+      if (previous) state.markers[kind]?.setLatLng([previous.lat, previous.lon]);
+      document.querySelector('#map-guide-text').textContent = message;
+    }
+    status.textContent = message;
     return;
   }
+  showPin(kind, lon, lat);
   const zone = state.zones.get(zoneId);
   state.selections[kind] = { zoneId, point: { lon, lat }, label };
   field.select.value = String(zoneId);
@@ -175,7 +178,8 @@ function setPoint(kind, lon, lat, label, focusMap = true) {
     }
   }
   if (kind === 'pickup' && !state.selections.dropoff) setMode('dropoff');
-  if (kind === 'dropoff' && !state.selections.pickup) setMode('pickup');
+  else if (kind === 'dropoff' && !state.selections.pickup) setMode('pickup');
+  else setMode(state.activeKind);
 }
 
 function selectManualZone(kind) {
@@ -271,6 +275,27 @@ function queueSearch(kind, event) {
   }, 400);
 }
 
+function shadeOutsideTaxiZones(map, boundaries) {
+  map.createPane('coverage-shade');
+  const [south, north] = [-85.051129, 85.051129];
+  const world = [[south, -180], [north, -180], [north, 180], [south, 180]];
+  // The even-odd fill cuts the supported zones out of the shaded world.
+  const zoneRings = boundaries.features
+    .filter(feature => state.zones.has(feature.id))
+    .flatMap(feature => feature.polygons.flatMap(polygon =>
+      polygon.map(ring => ring.map(([lon, lat]) => [lat, lon]))));
+  L.polygon([world, ...zoneRings], {
+    pane: 'coverage-shade',
+    className: 'coverage-shade',
+    interactive: false,
+    stroke: false,
+    fillRule: 'evenodd',
+    fillColor: '#555b61',
+    fillOpacity: 0.38,
+    smoothFactor: 0,
+  }).addTo(map);
+}
+
 function initializeMap() {
   if (!globalThis.L) {
     document.querySelector('#map-unavailable').hidden = false;
@@ -279,7 +304,19 @@ function initializeMap() {
     for (const kind of KINDS) fields[kind].action.disabled = true;
     return;
   }
-  state.map = L.map('map', { zoomControl: false, scrollWheelZoom: false })
+  const nycBounds = L.latLngBounds([[40.47, -74.27], [40.94, -73.65]]);
+  for (const feature of state.boundaries?.features ?? []) {
+    if (!state.zones.has(feature.id)) continue;
+    const [west, south, east, north] = feature.bbox;
+    nycBounds.extend([[south, west], [north, east]]);
+  }
+  state.map = L.map('map', {
+    zoomControl: false,
+    scrollWheelZoom: false,
+    minZoom: 10,
+    maxBounds: nycBounds,
+    maxBoundsViscosity: 1,
+  })
     .setView([40.733, -73.94], 11);
   L.control.zoom({ position: 'bottomright' }).addTo(state.map);
   let tileFailures = 0;
@@ -293,6 +330,7 @@ function initializeMap() {
       manualZones.open = true;
     }
   }).addTo(state.map);
+  if (state.boundaries) shadeOutsideTaxiZones(state.map, state.boundaries);
   state.map.on('click', event => {
     if (!state.boundaries) return;
     setPoint(state.activeKind, event.latlng.lng, event.latlng.lat, 'Pinned location', false);
@@ -342,7 +380,13 @@ async function initialize() {
 
 for (const kind of KINDS) {
   const field = fields[kind];
-  field.action.addEventListener('click', () => setMode(kind));
+  field.action.addEventListener('click', () => {
+    setMode(kind);
+    if (state.map && matchMedia('(max-width: 760px)').matches) {
+      const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      state.map.getContainer().scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth' });
+    }
+  });
   field.select.addEventListener('change', () => selectManualZone(kind));
   field.input.addEventListener('input', event => queueSearch(kind, event));
   field.input.addEventListener('keydown', event => {
