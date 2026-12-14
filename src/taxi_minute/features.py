@@ -27,6 +27,8 @@ FEATURE_COUNT = len(NUMERIC_FEATURES) + 263 * 2
 def encode(frame: pd.DataFrame) -> sparse.csr_matrix:
     times = pd.to_datetime(frame["pickup_at"])
     hour = times.dt.hour.to_numpy(dtype=np.float32)
+    # Match JavaScript's double-precision calculation before the Float32Array cast.
+    hour_angle = 2 * math.pi * hour.astype(np.float64) / 24
     weekday = times.dt.dayofweek.to_numpy(dtype=np.float32)
     month = times.dt.month.to_numpy(dtype=np.float32)
     pickup = frame["pickup_zone"].to_numpy(dtype=np.int32)
@@ -42,8 +44,8 @@ def encode(frame: pd.DataFrame) -> sparse.csr_matrix:
             (pickup == dropoff).astype(np.float32),
             pickup.astype(np.float32),
             dropoff.astype(np.float32),
-            np.sin(2 * math.pi * hour / 24),
-            np.cos(2 * math.pi * hour / 24),
+            np.sin(hour_angle),
+            np.cos(hour_angle),
             frame["route_median"].to_numpy(dtype=np.float32),
             frame["route_count"].to_numpy(dtype=np.float32),
         ]

@@ -141,9 +141,9 @@ def run(sample_percent: int, months_override: list[str] | None, force: bool) -> 
         "format": "taxi-minute-lightgbm-v1",
         "feature_count": FEATURE_COUNT,
         "numeric_features": NUMERIC_FEATURES,
-        "global_median": round(float(train["duration_min"].median()), 6),
+        "global_median": float(train["duration_min"].median()),
         "route_history": {
-            f"{pickup}-{dropoff}": [round(float(row["median"]), 6), int(row["count"])]
+            f"{pickup}-{dropoff}": [float(row["median"]), int(row["count"])]
             for (pickup, dropoff), row in train.groupby(["pickup_zone", "dropoff_zone"])["duration_min"]
                 .agg(["median", "count"]).iterrows()
         },
